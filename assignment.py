@@ -1,79 +1,118 @@
-def read_amount(text):
-    text = text.strip()
-    if not text.isdigit():
-        raise ValueError("amount must be a whole number")
-    amount = int(text)
-    if amount < 1 or amount > 6:
-        raise ValueError("amount must be from 1 to 6")
-    return amount
+import json
+from math import floor
 
 
-def sell(stock, product, amount):
-    left = stock[product]
-    if amount > left:
-        raise ValueError(f"only {left} left")
-    stock[product] = left - amount
+def parse_line(line):
+    """Read one delivery line and return (material, kg)."""
+    parts = line.rstrip("\n").split(",")
 
-
-def handle_line(stock, line):
-    parts = line.split(":")
     if len(parts) != 2:
-        raise ValueError("use the format 'product: amount'")
-    product = parts[0].strip().lower()
-    amount = read_amount(parts[1])
-    sell(stock, product, amount)
-    return (product, amount)
+        raise ValueError("expected 2 values")
+
+    material = parts[0].strip().lower()
+    kg_text = parts[1].strip()
+
+    if not kg_text.isdigit():
+        raise ValueError("kg must be a whole number")
+
+    kg = int(kg_text)
+    if kg < 1 or kg > 100:
+        raise ValueError("kg must be from 1 to 100")
+
+    return material, kg
 
 
-assert read_amount(" 3 ") == 3
-assert read_amount("6") == 6
+def coupons_earned(kg):
+    """One coupon for every full 10 kg."""
+    return floor(kg / 10)
 
-test = {"racket": 5, "gloves": 6}
-sell(test, "racket", 2)
-assert test == {"racket": 3, "gloves": 6}
 
-test = {"racket": 5, "gloves": 6}
-assert handle_line(test, " Racket : 3") == ("racket", 3)
-assert test == {"racket": 2, "gloves": 6}
-
-stock = {"racket": 5, "gloves": 6, "cap": 8, "bottle": 4}
-sold = {}
-accepted = 0
-rejected = 0
-
-while True:
-    line = input("Enter a sale: ")
-    if line.strip().lower() == "done":
-        break
+def load_totals(filename):
+    """Return the totals dictionary, or an empty one if the file is missing."""
     try:
-        product, amount = handle_line(stock, line)
-        sold[product] = sold.get(product, 0) + amount
-        accepted += 1
-        print(f"{line} -> sold")
-    except ValueError as error:
-        rejected += 1
-        print(f"{line} -> {error}")
-    except KeyError as error:
-        rejected += 1
-        print(f"{line} -> unknown product {error}")
+        with open(filename, encoding="utf-8") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return {}
 
-print(f"Accepted sales: {accepted}")
-print(f"Rejected sales: {rejected}")
 
-if sold:
-    print("Sold:")
-    for name, pieces in sold.items():
-        print(f"  {name}: {pieces}")
-    best = None
-    for name, pieces in sold.items():
-        if best is None or pieces > sold[best]:
-            best = name
-    print(f"Best seller: {best} ({sold[best]} pieces)")
-else:
-    print("Sold: none")
+# Tests from the assignment
+assert parse_line("plastic,24\n") == ("plastic", 24)
+assert parse_line(" Paper , 41 ") == ("paper", 41)
+assert coupons_earned(25) == 2
+assert coupons_earned(20) == 2
+assert coupons_earned(9) == 0
+assert load_totals("no_such_file.json") == {}
 
-empty = [name for name, pieces in stock.items() if pieces == 0]
-if empty:
-    print(f"Out of stock: {', '.join(empty)}")
-else:
-    print("Out of stock: none")
+
+# 1. Load the totals
+totals = load_totals("totals.json")
+
+# 2. Read today.csv
+lines = []
+found = True
+
+try:
+    with open("today.csv", encoding="utf-8") as file:
+        file.readline()                 # skip the header
+        lines = file.readlines()
+except FileNotFoundError:
+    print("File today.csv not found")
+    found = False
+
+if found:
+    # 3. Counters
+    accepted = 0
+    rejected = 0
+    today_kg = 0
+    errors = []
+
+    # 4. Go through the lines: the header is line 1
+    for number, line in enumerate(lines, start=2):
+        if line.strip() == "":
+            continue
+
+        try:
+            material, kg = parse_line(line)
+        except ValueError as error:
+            rejected += 1
+            errors.append(f"line {number}: {error}")
+        else:
+            totals[material] = totals.get(material, 0) + kg
+            today_kg += kg
+            accepted += 1
+
+    # 5. Write the errors
+    with open("errors.txt", "w", encoding="utf-8") as file:
+        for error in errors:
+            file.write(error + "\n")
+
+    # 6. Save the totals
+    with open("totals.json", "w", encoding="utf-8") as file:
+        json.dump(totals, file, indent=2)
+
+    # 7. Add one line to the history
+    with open("history.txt", "a", encoding="utf-8") as file:
+        file.write(f"{accepted} accepted, {rejected} rejected, {today_kg} kg\n")
+
+    # 8. Print the report
+    print(f"Accepted deliveries: {accepted}")
+    print(f"Rejected deliveries: {rejected}")
+    print(f"Kilograms today: {today_kg}")
+    print(f"Coupons earned: {coupons_earned(today_kg)}")
+
+    if not totals:
+        print("Totals: none")
+    else:
+        print("Totals:")
+        for material, kg in totals.items():
+            print(f"  {material}: {kg}")
+
+        top_material = ""
+        top_kg = -1
+        for material, kg in totals.items():
+            if kg > top_kg:
+                top_material = material
+                top_kg = kg
+
+        print(f"Top material: {top_material} ({top_kg} kg)")
